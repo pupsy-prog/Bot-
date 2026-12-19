@@ -241,7 +241,7 @@ final class BotRunner: ObservableObject {
                     let res = try await TG.call(
                         token, "getUpdates",
                         ["offset": offset, "timeout": 25,
-                         "allowed_updates": ["message", "callback_query"]],
+                         "allowed_updates": ["message", "callback_query", "chat_join_request"]],
                         timeout: 40)
                     for u in (res as? [[String: Any]]) ?? [] {
                         if let uid = u["update_id"] as? Int { offset = uid + 1 }
@@ -250,6 +250,9 @@ final class BotRunner: ObservableObject {
                         }
                         if let cb = u["callback_query"] as? [String: Any] {
                             self?.deliver("onCallback", cb)
+                        }
+                        if let jr = u["chat_join_request"] as? [String: Any] {
+                            self?.deliver("onJoinRequest", jr)
                         }
                     }
                 } catch {
