@@ -88,7 +88,7 @@ final class BotRunner: ObservableObject {
         if logs.count > 200 { logs.removeFirst(logs.count - 200) }
     }
 
-    func start(token: String, code: String) {
+    func start(botID: Int64, token: String, code: String) {
         guard !running else { return }
         guard let context = JSContext() else { return }
 
@@ -116,6 +116,31 @@ final class BotRunner: ObservableObject {
         context.setObject(unsafeBitCast(sendBlock, to: AnyObject.self),
                           forKeyedSubscript: "sendMessage" as NSString)
 
+        let apiBlock: @convention(block) (String, JSValue) -> Void = { [weak self] method, params in
+            let dict = params.toDictionary() as? [String: Any] ?? [:]
+            Task { @MainActor in
+                do {
+                    try await TG.call(token, method, dict)
+                } catch {
+                    self?.log("Ошибка \(method): \(error.localizedDescription)")
+                }
+            }
+        }
+        context.setObject(unsafeBitCast(apiBlock, to: AnyObject.self),
+                          forKeyedSubscript: "api" as NSString)
+
+        let saveBlock: @convention(block) (String, String) -> Void = { key, value in
+            UserDefaults.standard.set(value, forKey: "bd_\(botID)_\(key)")
+        }
+        context.setObject(unsafeBitCast(saveBlock, to: AnyObject.self),
+                          forKeyedSubscript: "save" as NSString)
+
+        let loadBlock: @convention(block) (String) -> String = { key in
+            UserDefaults.standard.string(forKey: "bd_\(botID)_\(key)") ?? ""
+        }
+        context.setObject(unsafeBitCast(loadBlock, to: AnyObject.self),
+                          forKeyedSubscript: "load" as NSString)
+
         context.evaluateScript(code)
         ctx = context
         running = true
@@ -127,11 +152,17 @@ final class BotRunner: ObservableObject {
                 do {
                     let res = try await TG.call(
                         token, "getUpdates",
-                        ["offset": offset, "timeout": 25, "allowed_updates": ["message"]],
+                        ["offset": offset, "timeout": 25,
+                         "allowed_updates": ["message", "callback_query"]],
                         timeout: 40)
                     for u in (res as? [[String: Any]]) ?? [] {
                         if let uid = u["update_id"] as? Int { offset = uid + 1 }
-                        if let msg = u["message"] as? [String: Any] { self?.deliver(msg) }
+                        if let msg = u["message"] as? [String: Any] {
+                            self?.deliver("onMessage", msg)
+                        }
+                        if let cb = u["callback_query"] as? [String: Any] {
+                            self?.deliver("onCallback", cb)
+                        }
                     }
                 } catch {
                     if Task.isCancelled { break }
@@ -142,14 +173,14 @@ final class BotRunner: ObservableObject {
         }
     }
 
-    private func deliver(_ msg: [String: Any]) {
+    private func deliver(_ name: String, _ obj: [String: Any]) {
         guard let context = ctx,
-              let fn = context.objectForKeyedSubscript("onMessage"),
+              let fn = context.objectForKeyedSubscript(name),
               fn.isObject else {
-            log("В коде нет функции onMessage")
+            log("В коде нет функции \(name)")
             return
         }
-        fn.call(withArguments: [JSValue(object: msg, in: context) as Any])
+        fn.call(withArguments: [JSValue(object: obj, in: context) as Any])
     }
 
     func stop() {
@@ -317,7 +348,7 @@ struct BotDetailView: View {
                         if runner.running {
                             runner.stop()
                         } else {
-                            runner.start(token: bot.token, code: code)
+                            runner.start(botID: bot.id, token: bot.token, code: code)
                         }
                     }
                     .buttonStyle(.borderedProminent)
