@@ -1,5 +1,6 @@
 import SwiftUI
 import JavaScriptCore
+import AVFoundation
 
 // MARK: - Модель
 
@@ -22,6 +23,92 @@ function onMessage(msg) {
   }
 }
 """
+
+// MARK: - Работа в фоне (тихое аудио)
+
+@MainActor
+final class KeepAlive {
+    static let shared = KeepAlive()
+    private var player: AVAudioPlayer?
+    private var count = 0
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    private var observing = false
+
+    func retain() {
+        count += 1
+        if count == 1 { start() }
+    }
+
+    func release() {
+        count = max(0, count - 1)
+        if count == 0 { stop() }
+    }
+
+    private func start() {
+        activate()
+        if bgTask == .invalid {
+            bgTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+                guard let self = self else { return }
+                UIApplication.shared.endBackgroundTask(self.bgTask)
+                self.bgTask = .invalid
+            }
+        }
+        if !observing {
+            observing = true
+            NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.activate() }
+            }
+            NotificationCenter.default.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.activate() }
+            }
+        }
+    }
+
+    private func activate() {
+        guard count > 0 else { return }
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? s.setActive(true)
+        if player == nil {
+            player = try? AVAudioPlayer(data: KeepAlive.silence())
+            player?.numberOfLoops = -1
+        }
+        player?.play()
+    }
+
+    private func stop() {
+        player?.stop()
+        player = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if bgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTask)
+            bgTask = .invalid
+        }
+    }
+
+    private static func silence() -> Data {
+        let sampleRate: UInt32 = 8000
+        let dataSize = UInt32(8000 * 2)
+        var d = Data()
+        func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        d.append("RIFF".data(using: .ascii)!)
+        u32(36 + dataSize)
+        d.append("WAVE".data(using: .ascii)!)
+        d.append("fmt ".data(using: .ascii)!)
+        u32(16); u16(1); u16(1)
+        u32(sampleRate); u32(sampleRate * 2)
+        u16(2); u16(16)
+        d.append("data".data(using: .ascii)!)
+        u32(dataSize)
+        d.append(Data(count: Int(dataSize)))
+        return d
+    }
+}
 
 // MARK: - Telegram API
 
@@ -144,6 +231,7 @@ final class BotRunner: ObservableObject {
         context.evaluateScript(code)
         ctx = context
         running = true
+        KeepAlive.shared.retain()
         log("▶️ Бот запущен")
 
         task = Task { [weak self] in
@@ -187,7 +275,10 @@ final class BotRunner: ObservableObject {
         task?.cancel()
         task = nil
         ctx = nil
-        if running { log("⏹ Бот остановлен") }
+        if running {
+            log("⏹ Бот остановлен")
+            KeepAlive.shared.release()
+        }
         running = false
     }
 }
