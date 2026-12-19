@@ -288,13 +288,28 @@ final class BotRunner: ObservableObject {
 @MainActor
 final class Store: ObservableObject {
     @Published var bots: [Bot] = [] { didSet { save() } }
+    @Published var selectedID: Int64? {
+        didSet {
+            UserDefaults.standard.set(selectedID.map { String($0) }, forKey: selKey)
+        }
+    }
     private var runners: [Int64: BotRunner] = [:]
     private let key = "bots_v1"
+    private let selKey = "selected_bot_v1"
+
+    var selected: Bot? { bots.first { $0.id == selectedID } }
 
     init() {
         if let d = UserDefaults.standard.data(forKey: key),
            let b = try? JSONDecoder().decode([Bot].self, from: d) {
             bots = b
+        }
+        if let s = UserDefaults.standard.string(forKey: selKey),
+           let v = Int64(s),
+           bots.contains(where: { $0.id == v }) {
+            selectedID = v
+        } else {
+            selectedID = bots.first?.id
         }
     }
 
@@ -320,6 +335,7 @@ final class Store: ObservableObject {
         } else {
             bots.append(bot)
         }
+        if selectedID == nil { selectedID = bot.id }
     }
 
     func setCode(_ id: Int64, _ code: String) {
@@ -332,6 +348,9 @@ final class Store: ObservableObject {
             runners[bots[i].id] = nil
         }
         bots.remove(atOffsets: offsets)
+        if let s = selectedID, !bots.contains(where: { $0.id == s }) {
+            selectedID = bots.first?.id
+        }
     }
 }
 
@@ -379,34 +398,22 @@ struct AvatarView: View {
     }
 }
 
+// Главная: редактор кода выбранного бота
 struct HomeView: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
         NavigationStack {
-            Group {
-                if store.bots.isEmpty {
-                    Text("Ботов пока нет.\nДобавь первого в Настройках.")
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                } else {
-                    List {
-                        ForEach(store.bots) { bot in
-                            NavigationLink {
-                                BotDetailView(bot: bot, runner: store.runner(for: bot.id))
-                            } label: {
-                                HStack(spacing: 12) {
-                                    AvatarView(bot: bot)
-                                    Text(bot.name).font(.headline)
-                                    Spacer()
-                                }
-                            }
-                        }
-                        .onDelete { store.delete(at: $0) }
-                    }
-                }
+            if let bot = store.selected {
+                BotDetailView(bot: bot, runner: store.runner(for: bot.id))
+                    .id(bot.id)
+            } else {
+                Text("Бот не выбран.\nДобавьте или выберите бота в Настройках.")
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationTitle("Bot")
             }
-            .navigationTitle("Bot")
         }
     }
 }
@@ -472,28 +479,60 @@ struct BotDetailView: View {
     }
 }
 
+// Настройки: добавить бота и выбрать бота
 struct SettingsView: View {
+    @EnvironmentObject var store: Store
     @State private var showAdd = false
 
     var body: some View {
         NavigationStack {
             List {
-                Button {
-                    showAdd = true
-                } label: {
-                    HStack(spacing: 14) {
-                        ZStack(alignment: .bottomTrailing) {
-                            Image(systemName: "paperplane.circle.fill")
-                                .resizable()
-                                .frame(width: 40, height: 40)
-                                .foregroundStyle(.blue)
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 18))
-                                .foregroundStyle(.green)
-                                .background(Circle().fill(.white))
-                                .offset(x: 4, y: 4)
+                Section {
+                    Button {
+                        showAdd = true
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack(alignment: .bottomTrailing) {
+                                Image(systemName: "paperplane.circle.fill")
+                                    .resizable()
+                                    .frame(width: 40, height: 40)
+                                    .foregroundStyle(.blue)
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(.green)
+                                    .background(Circle().fill(.white))
+                                    .offset(x: 4, y: 4)
+                            }
+                            Text("Добавить бота")
                         }
-                        Text("Добавить бота")
+                    }
+                }
+
+                if !store.bots.isEmpty {
+                    Section {
+                        ForEach(store.bots) { bot in
+                            Button {
+                                store.selectedID = bot.id
+                            } label: {
+                                HStack(spacing: 12) {
+                                    AvatarView(bot: bot, size: 40)
+                                    Text(bot.name)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if store.selectedID == bot.id {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.title3)
+                                            .foregroundStyle(.green)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                        }
+                        .onDelete { store.delete(at: $0) }
+                    } header: {
+                        Text("Мои боты")
+                    } footer: {
+                        Text("Нажмите на бота, чтобы выбрать его. Свайп влево удаляет бота.")
                     }
                 }
             }
