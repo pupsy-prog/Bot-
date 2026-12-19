@@ -219,11 +219,6 @@ final class Store: ObservableObject {
 struct BotApp: App {
     @StateObject private var store = Store()
 
-    init() {
-        UITextView.appearance().smartQuotesType = .no
-        UITextView.appearance().smartDashesType = .no
-    }
-
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(store)
@@ -345,11 +340,7 @@ struct BotDetailView: View {
 
             Divider()
 
-            TextEditor(text: $code)
-                .font(.system(.body, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .padding(.horizontal, 6)
+            CodeEditor(text: $code)
         }
         .navigationTitle(bot?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
@@ -444,5 +435,41 @@ struct AddBotView: View {
             self.error = error.localizedDescription
         }
         busy = false
+    }
+}
+
+// MARK: - Редактор кода (без умных кавычек)
+
+struct CodeEditor: UIViewRepresentable {
+    @Binding var text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.delegate = context.coordinator
+        tv.font = UIFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+        tv.autocorrectionType = .no
+        tv.autocapitalizationType = .none
+        tv.spellCheckingType = .no
+        tv.smartQuotesType = .no
+        tv.smartDashesType = .no
+        tv.smartInsertDeleteType = .no
+        tv.backgroundColor = .clear
+        tv.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
+        tv.keyboardDismissMode = .interactive
+        tv.text = text
+        return tv
+    }
+
+    func updateUIView(_ tv: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if tv.text != text { tv.text = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: CodeEditor
+        init(_ parent: CodeEditor) { self.parent = parent }
+        func textViewDidChange(_ tv: UITextView) { parent.text = tv.text }
     }
 }
