@@ -296,6 +296,7 @@ final class Store: ObservableObject {
             UserDefaults.standard.set(selectedID.map { String($0) }, forKey: selKey)
         }
     }
+    @Published var tab = 0
     private var runners: [Int64: BotRunner] = [:]
     private let key = "bots_v1"
     private let selKey = "selected_bot_v1"
@@ -345,6 +346,11 @@ final class Store: ObservableObject {
         if let i = bots.firstIndex(where: { $0.id == id }) { bots[i].code = code }
     }
 
+    func showCode(of id: Int64) {
+        selectedID = id
+        tab = 0
+    }
+
     func delete(at offsets: IndexSet) {
         for i in offsets {
             runners[bots[i].id]?.stop()
@@ -371,12 +377,16 @@ struct BotApp: App {
 }
 
 struct RootView: View {
+    @EnvironmentObject var store: Store
+
     var body: some View {
-        TabView {
+        TabView(selection: $store.tab) {
             HomeView()
                 .tabItem { Label("Главная", systemImage: "house") }
+                .tag(0)
             SettingsView()
                 .tabItem { Label("Настройки", systemImage: "gearshape") }
+                .tag(1)
         }
     }
 }
@@ -530,12 +540,20 @@ struct SettingsView: View {
                                 }
                                 .contentShape(Rectangle())
                             }
+                            .contextMenu {
+                                Button {
+                                    store.showCode(of: bot.id)
+                                } label: {
+                                    Label("Посмотреть код",
+                                          systemImage: "chevron.left.forwardslash.chevron.right")
+                                }
+                            }
                         }
                         .onDelete { store.delete(at: $0) }
                     } header: {
                         Text("Мои боты")
                     } footer: {
-                        Text("Нажмите на бота, чтобы выбрать его. Свайп влево удаляет бота.")
+                        Text("Нажмите на бота, чтобы выбрать его. Зажмите, чтобы посмотреть его код. Свайп влево удаляет бота.")
                     }
                 }
             }
@@ -551,6 +569,7 @@ struct AddBotView: View {
     @State private var token = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var existing: Bot?
 
     var body: some View {
         NavigationStack {
@@ -577,6 +596,19 @@ struct AddBotView: View {
                     Button("Отмена") { dismiss() }
                 }
             }
+            .alert("Этот бот уже добавлен",
+                   isPresented: Binding(
+                    get: { existing != nil },
+                    set: { if !$0 { existing = nil } })) {
+                Button("Посмотреть код") {
+                    if let b = existing { store.showCode(of: b.id) }
+                    existing = nil
+                    dismiss()
+                }
+                Button("Отмена", role: .cancel) { existing = nil }
+            } message: {
+                Text("Бот «\(existing?.name ?? "")» с этим токеном уже есть в приложении. Открыть его текущий код?")
+            }
         }
     }
 
@@ -587,6 +619,13 @@ struct AddBotView: View {
         do {
             guard let me = try await TG.call(t, "getMe") as? [String: Any],
                   let id = (me["id"] as? NSNumber)?.int64Value else { throw TGError.bad }
+
+            if let ex = store.bots.first(where: { $0.id == id }) {
+                existing = ex
+                busy = false
+                return
+            }
+
             let avatar = await TG.avatar(token: t, userID: id)
             store.add(Bot(id: id,
                           token: t,
