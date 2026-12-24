@@ -12,7 +12,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-14          # обычно свободнее, чем 15
+    runs-on: macos-15-intel          # обычно свободнее, чем 15
     timeout-minutes: 25
 
     steps:
