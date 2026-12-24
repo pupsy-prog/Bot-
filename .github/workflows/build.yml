@@ -12,9 +12,12 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-14          # обычно свободнее, чем 15
+    timeout-minutes: 25
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -22,8 +25,12 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: List generated files (для отладки)
+        run: ls -la && ls -la Sources/
+
       - name: Build
         run: |
+          set -o pipefail
           xcodebuild \
             -project Bot.xcodeproj \
             -scheme Bot \
@@ -31,7 +38,16 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
-            -quiet \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | xcpretty || xcodebuild \
+            -project Bot.xcodeproj \
+            -scheme Bot \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -39,11 +55,16 @@ jobs:
 
       - name: Package IPA
         run: |
-          mkdir Payload
+          echo "Looking for .app..."
+          find build -name "*.app" -type d
+          mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Bot.app Payload/
           zip -qr Bot.ipa Payload
+          ls -lh Bot.ipa
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
         with:
           name: Bot-ipa
           path: Bot.ipa
+          retention-days: 7
