@@ -29,6 +29,6 @@ workflows:
         script: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Bot.app Payload/
-          zip -r Bot.ipa Payload
+          zip -r Bot.zip Payload
     artifacts:
-      - Bot.ipa
+      - Bot.zip
